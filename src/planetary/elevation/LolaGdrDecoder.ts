@@ -21,17 +21,19 @@ export interface DecodedLolaGdr {
   height: number;
 }
 
-class Int16DataView implements NumericGridValueReader {
+class RasterDataView implements NumericGridValueReader {
   readonly length: number;
   private readonly view: DataView;
 
-  constructor(buffer: ArrayBuffer, byteOffset: number, byteLength: number) {
+  constructor(buffer: ArrayBuffer, byteOffset: number, byteLength: number, private readonly floatSamples: boolean) {
     this.view = new DataView(buffer, byteOffset, byteLength);
-    this.length = byteLength / 2;
+    this.length = byteLength / (floatSamples ? 4 : 2);
   }
 
   get(index: number): number {
-    return this.view.getInt16(index * 2, true);
+    return this.floatSamples
+      ? this.view.getFloat32(index * 4, true)
+      : this.view.getInt16(index * 2, true);
   }
 }
 
@@ -50,7 +52,7 @@ function asBufferWindow(data: ArrayBuffer | ArrayBufferView): {
   };
 }
 
-/** Decode a cylindrical LOLA LDEM PDS3 IMG without copying its sample array. */
+/** Decode a cylindrical LOLA LDEM or SLDEM2015 PDS3 IMG without copying its sample array. */
 export function decodeLolaGdr(
   labelText: string,
   imageData: ArrayBuffer | ArrayBufferView,
@@ -68,7 +70,7 @@ export function decodeLolaGdr(
   const height = requirePds3Number(label, 'LINES');
   const sampleBits = requirePds3Number(label, 'SAMPLE_BITS');
   const scalingFactor = requirePds3Number(label, 'SCALING_FACTOR');
-  const referenceRadiusM = requirePds3Number(label, 'OFFSET');
+  const offset = requirePds3Number(label, 'OFFSET');
   const westDeg = requirePds3Number(label, 'WESTERNMOST_LONGITUDE');
   const eastDeg = requirePds3Number(label, 'EASTERNMOST_LONGITUDE');
   const northDeg = requirePds3Number(label, 'MAXIMUM_LATITUDE');
@@ -77,14 +79,23 @@ export function decodeLolaGdr(
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
     throw new ServiceError('INVALID_RESPONSE', 'Invalid LOLA raster dimensions');
   }
-  if (sampleType !== 'LSB_INTEGER' || sampleBits !== 16) {
+  const floatSamples = sampleType === 'PC_REAL' && sampleBits === 32;
+  if (!floatSamples && (sampleType !== 'LSB_INTEGER' || sampleBits !== 16)) {
     throw new ServiceError('NOT_IMPLEMENTED', `Unsupported LOLA sample encoding: ${sampleType}/${sampleBits}`);
   }
   if (projection !== 'SIMPLE CYLINDRICAL' || longitudeDirection !== 'EAST') {
     throw new ServiceError('NOT_IMPLEMENTED', `Unsupported LOLA projection: ${projection}/${longitudeDirection}`);
   }
+  // SLDEM2015 FLOAT_IMG stores heights and reference radius in kilometres.
+  // Legacy integer LOLA labels/fixtures use metres (UNIT may be absent).
+  const unit = typeof label.UNIT === 'string' ? label.UNIT.toUpperCase() : undefined;
+  if (floatSamples && unit !== 'KILOMETER' && unit !== 'METER') {
+    throw new ServiceError('NOT_IMPLEMENTED', `Unsupported floating elevation unit: ${unit}`);
+  }
+  const unitToM = floatSamples && unit === 'KILOMETER' ? 1000 : 1;
+  const referenceRadiusM = offset * unitToM;
   const window = asBufferWindow(imageData);
-  const expectedBytes = width * height * 2;
+  const expectedBytes = width * height * (floatSamples ? 4 : 2);
   if (window.byteLength !== expectedBytes) {
     throw new ServiceError(
       'INVALID_RESPONSE',
@@ -111,7 +122,7 @@ export function decodeLolaGdr(
     metadata,
     width,
     height,
-    values: new Int16DataView(window.buffer, window.byteOffset, window.byteLength),
+    values: new RasterDataView(window.buffer, window.byteOffset, window.byteLength, floatSamples),
     geometry: {
       westLongitudeRad: westDeg * Math.PI / 180,
       eastLongitudeRad: eastDeg * Math.PI / 180,
@@ -122,7 +133,8 @@ export function decodeLolaGdr(
     },
     valueType: 'elevation',
     interpolation: 'bilinear',
-    scale: scalingFactor,
+    scale: scalingFactor * unitToM,
+    ...(typeof label.MISSING_CONSTANT === 'number' ? { noDataValue: label.MISSING_CONSTANT } : {}),
   });
   return { field, label, width, height };
 }

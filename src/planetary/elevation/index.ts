@@ -22,3 +22,6 @@ export type {
   EquirectangularGridGeometry,
   PlanetaryBody,
 } from './types.js';
+
+export { PolarElevationField, polarStereographicXY } from './PolarElevationField.js';
+export type { PolarElevationFieldOptions } from './PolarElevationField.js';
