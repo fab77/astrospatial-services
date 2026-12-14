@@ -6,6 +6,7 @@ import {
   type OfficialElevationProduct,
 } from '../catalog/OfficialElevationCatalog.js';
 import { decodeLolaGdr, type DecodedLolaGdr } from './LolaGdrDecoder.js';
+import { decodePolarGeoTiff, type DecodedPolarGeoTiff } from './PolarGeoTiffDecoder.js';
 
 export interface PlanetaryElevationServiceOptions {
   textTransport?: HttpTransport;
@@ -20,7 +21,7 @@ export interface ElevationAcquisitionOptions {
 
 export interface LoadedElevationProduct {
   product: OfficialElevationProduct;
-  decoded: DecodedLolaGdr;
+  decoded: DecodedLolaGdr | DecodedPolarGeoTiff;
 }
 
 /** Acquire a curated official product and return its normalized elevation field. */
@@ -50,10 +51,14 @@ export class PlanetaryElevationService {
   ): Promise<LoadedElevationProduct> {
     const product = this.getProduct(productId);
     if (!product) throw new ServiceError('NOT_FOUND', `Unknown elevation product: ${productId}`);
-    if (product.assets.format !== 'PDS3_IMG') {
-      throw new ServiceError('NOT_IMPLEMENTED', `Unsupported elevation format: ${product.assets.format}`);
-    }
     const requestOptions = { signal: options.signal, timeoutMs: this.timeoutMs };
+    if (product.assets.format === 'POLAR_GEOTIFF') {
+      const binary = await this.binaryTransport.getArrayBuffer(product.assets.dataUrl, {
+        ...requestOptions, expectedByteLength: product.assets.byteLength,
+        expectedSha256: product.metadata.checksum,
+      });
+      return { product, decoded: await decodePolarGeoTiff(product, binary.body) };
+    }
     const labelText = await this.textTransport.getText(product.assets.labelUrl, requestOptions);
     const binary = await this.binaryTransport.getArrayBuffer(product.assets.dataUrl, {
       ...requestOptions,

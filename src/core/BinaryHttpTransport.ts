@@ -68,7 +68,33 @@ export class FetchBinaryHttpTransport implements BinaryHttpTransport {
           `Content-Length ${contentLength} does not match expected ${options.expectedByteLength}`,
         );
       }
-      const body = await response.arrayBuffer();
+      // Avoid Response.arrayBuffer's intermediate full-size chunks for large known files.
+      let body: ArrayBuffer;
+      if (options.expectedByteLength !== undefined && options.expectedByteLength > 1_000_000_000 && response.body) {
+        body = new ArrayBuffer(options.expectedByteLength);
+        const output = new Uint8Array(body);
+        const reader = response.body.getReader();
+        let offset = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (offset + value.byteLength > output.length) {
+              throw new ServiceError('INVALID_RESPONSE', 'Response exceeds expected byte length');
+            }
+            output.set(value, offset);
+            offset += value.byteLength;
+          }
+          if (offset !== output.length) {
+            throw new ServiceError('INVALID_RESPONSE', `Binary response length ${offset} does not match expected ${output.length}`);
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+      } else {
+        body = await response.arrayBuffer();
+      }
       if (options.expectedByteLength !== undefined && body.byteLength !== options.expectedByteLength) {
         throw new ServiceError(
           'INVALID_RESPONSE',
