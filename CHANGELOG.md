@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-14
+
 - Add SLDEM2015 128 ppd Float32 decoding and curated adjusted LOLA north/south
   polar GeoTIFF products (240 m/pixel).
 - Add polar stereographic sampling through the common elevation-field API.

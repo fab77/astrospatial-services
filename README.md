@@ -7,7 +7,7 @@ Earth place resolution, HiPS discovery, TAP clients, wildfire services and
 Copernicus emergency-mapping products, plus OpenStreetMap infrastructure
 discovery through Overpass. The planetary API supports the curated lunar
 products listed below. The extended SLDEM2015 and polar support is part of
-the current development candidate, not the previously published 0.4.1.
+release 0.5.0, and is not available in version 0.4.1.
 
 ## Planetary elevation
 
