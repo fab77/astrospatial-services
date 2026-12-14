@@ -5,7 +5,9 @@ Render-independent TypeScript services for scientific data access across astrono
 **Status:** active development. Includes CDS Sesame name resolution, Nominatim
 Earth place resolution, HiPS discovery, TAP clients, wildfire services and
 Copernicus emergency-mapping products, plus OpenStreetMap infrastructure
-discovery through Overpass.
+discovery through Overpass. The planetary API supports the curated lunar
+products listed below. The extended SLDEM2015 and polar support is part of
+release 0.5.0, and is not available in version 0.4.1.
 
 ## Planetary elevation
 
@@ -48,7 +50,22 @@ Provider-specific acquisition and additional formats such as GeoTIFF remain
 separate adapters; the elevation field itself has no dependency on HEALPix,
 rendering or filesystem APIs.
 
-### LOLA PDS3 GDR decoding
+### Supported lunar products
+
+| Product ID | Nominal coverage | Pixel scale | Format |
+| --- | --- | ---: | --- |
+| `moon-lro-lola-ldem-64` | Global | 473.802 m | PDS3 Int16 |
+| `moon-sldem2015-128` | 60°S–60°N | 236.901 m | PDS3 Float32 |
+| `moon-lola-adjusted-north-240` | 60°N–90°N | 240 m | Polar GeoTIFF |
+| `moon-lola-adjusted-south-240` | 60°S–90°S | 240 m | Polar GeoTIFF |
+
+All products expose the common `ElevationField.sampleDirection` API.
+`PolarElevationField` and `polarStereographicXY` support the curated spherical,
+pole-centred lunar stereographic geometry. This is not a general-purpose
+GeoTIFF reprojection API. Coverage is product-specific; no global mosaic or
+cross-dataset blending is performed by Services.
+
+### LOLA and SLDEM2015 PDS3 decoding
 
 ```ts
 import { decodeLolaGdr } from 'astrospatial-services/planetary/elevation';
@@ -62,7 +79,8 @@ const sample = field.sampleDirection(thetaRad, phiRad);
 The decoder validates dimensions, encoding and simple-cylindrical projection
 from the detached PDS3 label. Signed 16-bit little-endian samples are accessed
 directly from the supplied buffer without expanding the complete raster into a
-second numeric array. Acquisition remains separate so applications can choose
+second numeric array. SLDEM2015 little-endian Float32 elevations in kilometres
+are converted to metres during sampling. Acquisition remains separate so applications can choose
 browser fetch, a Node cache or an offline scientific-data workflow.
 
 ### Official product acquisition
@@ -77,11 +95,18 @@ const { product, decoded } = await elevations.load('moon-lro-lola-ldem-64', {
 const sample = decoded.field.sampleDirection(thetaRad, phiRad);
 ```
 
-Acquisition reads the detached label first, downloads the binary through a
-cancellable transport, verifies catalogued `Content-Length` when provided and
-always verifies the final byte length before decoding. Applications handling
-large products can inject their own binary transport backed by a cache or
-offline asset store.
+For PDS3 products, acquisition reads the detached label and then the binary.
+For the curated polar products, acquisition reads the GeoTIFF directly and
+validates its supported projection and raster geometry. The default binary
+transport verifies expected byte length and SHA-256 when provided by the
+catalog. Applications handling large products can inject their own binary
+transport backed by a cache or offline asset store.
+
+`OfficialElevationProduct.assets` is a discriminated union of `PDS3_IMG` and
+`POLAR_GEOTIFF`. Consumers must narrow `assets.format` before using PDS3-only
+properties such as `labelUrl`. `LoadedElevationProduct.decoded` is also a union;
+use the shared `decoded.field` for sampling or narrow the decoded object (for
+example, `"label" in decoded`) before accessing format-specific members.
 
 ### Node filesystem cache
 
@@ -102,7 +127,10 @@ The Node-only transport names cached assets by a SHA-256 hash of their source
 URL, validates catalogued byte length before reuse, removes stale partial files,
 deduplicates concurrent requests in one process and publishes completed files
 through an atomic rename. It is intentionally exported from `planetary/node`
-rather than the browser-compatible package root.
+rather than the browser-compatible package root. Large known-length downloads
+use a preallocated buffer, and cached files larger than 2 GiB use explicit
+filesystem reads. Cached rasters are not included in the npm package; the
+cache has no automatic size limit or eviction policy.
 
 Run the opt-in end-to-end LOLA verification with:
 

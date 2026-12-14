@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   FetchBinaryHttpTransport,
@@ -94,7 +94,24 @@ export class CachedBinaryHttpTransport implements BinaryHttpTransport {
         await safeUnlink(filePath);
         return undefined;
       }
-      const body = await readFile(filePath);
+      // fs.readFile rejects files larger than 2 GiB in Node.
+      let body: Buffer;
+      if (info.size > 0x7fffffff) {
+        body = Buffer.allocUnsafe(info.size);
+        const handle = await open(filePath, 'r');
+        try {
+          let offset = 0;
+          while (offset < body.length) {
+            const { bytesRead } = await handle.read(body, offset, Math.min(16 * 1024 * 1024, body.length - offset), offset);
+            if (bytesRead === 0) throw new ServiceError('INVALID_RESPONSE', 'Unexpected end of cached raster');
+            offset += bytesRead;
+          }
+        } finally {
+          await handle.close();
+        }
+      } else {
+        body = await readFile(filePath);
+      }
       if (expectedSha256) {
         const actual = createHash('sha256').update(body).digest('hex');
         if (actual !== expectedSha256.toLowerCase()) {
